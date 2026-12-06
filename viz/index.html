@@ -1,0 +1,517 @@
+<title>RISC-V CPU Visualizer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Watch a single-cycle RISC-V CPU, designed in SystemVerilog, run real programs one clock cycle at a time.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Minimal: one accent (copper = in use this cycle), lots of whitespace, no boxes
+   unless they hold something. Circuit on the left, code and output on the right. */
+:root {
+  --bg: #fafbfc;
+  --fg: #16202a;
+  --muted: #6b7783;
+  --faint: #c9d1d8;
+  --rule: #e6eaee;
+  --accent: #b4581a;
+  --accent-soft: #f6e8dc;
+  --sans: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1419; --fg: #e4e9ee; --muted: #8794a0; --faint: #34404c; --rule: #222c36;
+    --accent: #e8894a; --accent-soft: #33231a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1419; --fg: #e4e9ee; --muted: #8794a0; --faint: #34404c; --rule: #222c36;
+  --accent: #e8894a; --accent-soft: #33231a; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--sans); }
+.wrap {
+  max-width: 1320px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+header { padding-block: 40px 8px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+.sub { color: var(--muted); margin: 4px 0 0; }
+
+nav { display: flex; gap: 24px; overflow-x: auto; border-bottom: 1px solid var(--rule); margin-top: 28px; }
+nav button { padding: 10px 0; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+nav button:hover { color: var(--fg); }
+nav button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 500; }
+
+main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 48px; padding-block: 32px 48px; }
+.left, .right { min-width: 0; }
+
+.asm { font: 500 15px var(--mono); color: var(--muted); }
+.say { font-size: 20px; line-height: 1.45; margin: 6px 0 0; min-height: 2.9em; max-width: 60ch; }
+.say b { font-weight: 600; }
+.say code { font: 500 .92em var(--mono); color: var(--accent); }
+
+.controls { display: flex; align-items: center; gap: 6px; margin: 24px 0 8px; }
+.controls button { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+.controls button:hover { color: var(--fg); background: var(--rule); }
+.controls svg { width: 16px; height: 16px; fill: currentColor; }
+.controls #bPlay { width: 44px; height: 44px; background: var(--accent); color: #fff; }
+.controls #bPlay:hover { filter: brightness(1.08); background: var(--accent); }
+.controls input { flex: 1; min-width: 0; accent-color: var(--accent); margin: 0 10px; }
+.controls .count { font: 13px var(--mono); color: var(--muted); white-space: nowrap; }
+.controls #bSpeed { width: auto; height: 30px; padding: 0 10px; border-radius: 15px; font: 12px var(--mono); }
+
+.dp { overflow-x: auto; margin-top: 16px; }
+#dp { display: block; width: 100%; min-width: 640px; height: auto; }
+#dp .blk rect, #dp .blk polygon { fill: var(--bg); stroke: var(--faint); stroke-width: 1.5; }
+#dp .blk { transition: opacity .15s; cursor: help; }
+#dp .blk.idle { opacity: .4; }
+#dp .blk.on rect, #dp .blk.on polygon { stroke: var(--accent); }
+#dp .bt { font: 500 13px var(--sans); fill: var(--fg); }
+#dp .bv { font: 12px var(--mono); fill: var(--muted); }
+#dp .big { font: 600 16px var(--sans); fill: var(--fg); }
+#dp .w { fill: none; stroke: var(--faint); stroke-width: 1.4; stroke-linejoin: round; transition: stroke .15s; }
+#dp .w.on { stroke: var(--accent); stroke-width: 2.2; }
+.hint { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+
+h2 { font-size: 12px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; }
+h2 span { text-transform: none; letter-spacing: 0; font-family: var(--mono); }
+.code { max-height: 380px; overflow: auto; font: 13px/1.65 var(--mono); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding-block: 6px; }
+.ln { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); white-space: pre; padding-right: 8px; }
+.ln .n { color: var(--faint); text-align: right; padding-right: 12px; user-select: none; }
+.ln .c { color: var(--muted); }
+.ln.cur { background: var(--accent-soft); }
+.ln.cur .n { color: var(--accent); }
+.out { margin: 0; min-height: 60px; max-height: 200px; overflow: auto; font: 14px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.out .empty { color: var(--muted); }
+.right section + section { margin-top: 36px; }
+
+footer { border-top: 1px solid var(--rule); padding-block: 20px 40px; font-size: 13px; color: var(--muted); }
+footer a { color: inherit; }
+.tip { position: fixed; z-index: 10; max-width: 280px; background: var(--fg); color: var(--bg); border-radius: 6px; padding: 8px 10px; font-size: 13px; line-height: 1.45; pointer-events: none; }
+.tip b { display: block; font-weight: 600; }
+
+@media (max-width: 1000px) {
+  main { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+}
+@media (max-width: 600px) {
+  .say { font-size: 17px; }
+  .controls .count { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header class="wrap">
+  <h1>A RISC-V CPU, built from scratch</h1>
+  <p class="sub">A 32-bit processor designed in SystemVerilog, running real programs one clock cycle at a time.</p>
+  <nav id="programs" role="tablist" aria-label="Programs"></nav>
+</header>
+
+<main class="wrap">
+  <div class="left">
+    <div class="asm" id="asm">&nbsp;</div>
+    <p class="say" id="say" aria-live="polite">Loading…</p>
+
+    <div class="controls">
+      <button type="button" id="bBack" title="Step back (←)" aria-label="Step back"><svg viewBox="0 0 24 24"><path d="M15.5 6v12L7 12z"/></svg></button>
+      <button type="button" id="bPlay" title="Play / pause (space)" aria-label="Play"><svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg></button>
+      <button type="button" id="bStep" title="Step forward (→)" aria-label="Step forward"><svg viewBox="0 0 24 24"><path d="M8.5 6v12l8.5-6z"/></svg></button>
+      <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Clock cycle">
+      <span class="count" id="count">0 / 0</span>
+      <button type="button" id="bSpeed" title="Playback speed">10/s</button>
+    </div>
+
+    <div class="dp"><svg id="dp" viewBox="0 0 900 440" role="img" aria-label="The CPU's circuit, with the parts used by the current instruction highlighted"></svg></div>
+    <p class="hint">Highlighted parts are in use this cycle. Hover a part to see what it does.</p>
+  </div>
+
+  <div class="right">
+    <section>
+      <h2>Program <span id="file"></span></h2>
+      <div class="code" id="code"></div>
+    </section>
+    <section>
+      <h2>Output</h2>
+      <pre class="out" id="out"></pre>
+    </section>
+  </div>
+</main>
+
+<footer class="wrap">
+  Every value shown was recorded from the hardware simulation (Verilator).
+  Source: <a href="https://github.com/wangjeffrey42/riscv-single-cycle-cpu" target="_blank" rel="noopener">github.com/wangjeffrey42/riscv-single-cycle-cpu</a>
+</footer>
+
+<div class="tip" id="tip" hidden></div>
+
+<script>/*__TRACE_DATA__*/</script>
+<script>
+(() => {
+"use strict";
+
+const ABI = ["zero","ra","sp","gp","tp","t0","t1","t2","s0","s1","a0","a1","a2","a3","a4","a5",
+             "a6","a7","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","t3","t4","t5","t6"];
+const ALU = ["add","sub","and","or","xor","sll","srl","sra","slt","sltu"];
+const CONSOLE = 0x10000000;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// ------------------------------------------------------------------ data
+const programs = [];
+if (window.TRACES) for (const t of window.TRACES) programs.push({ id: t.id, title: t.title, data: t });
+else if (window.TRACE_INDEX) for (const t of window.TRACE_INDEX) programs.push({ id: t.id, title: t.title, data: null, file: t.file });
+
+function prep(p) {
+  if (p._ready) return p;
+  const a = p.cyc, n = a.length / 8;
+  p.n = n; p.stores = [];
+  for (let k = 0; k < n; k++) {
+    const b = k * 8, st = p.static[a[b]];
+    if (a[b + 7] & 4) p.stores.push([k, a[b + 3] >>> 0, a[b + 2] >>> 0]);
+  }
+  p.labelAt = {};
+  for (const [name, addr] of Object.entries(p.labels)) if (!(addr in p.labelAt)) p.labelAt[addr] = name;
+  p.labelList = Object.entries(p.labels).sort((x, y) => x[1] - y[1]);
+  p._ready = true;
+  return p;
+}
+
+function cycle(p, k) {
+  const a = p.cyc, b = k * 8, pc = a[b], st = p.static[pc];
+  const ins = st[0] >>> 0, ctrl = st[3], fl = a[b + 7];
+  const s = {
+    k, pc, ins, asm: st[1], imm: st[2] >>> 0, op: st[4],
+    rd1: a[b + 1] >>> 0, rd2: a[b + 2] >>> 0, res: a[b + 3] >>> 0, mrd: a[b + 4] >>> 0, wbd: a[b + 5] >>> 0, pcn: a[b + 6] >>> 0,
+    take: !!(fl & 1), wbe: !!(fl & 2), halt: !!(fl & 8),
+    rw: !!(ctrl & 1), asa: (ctrl >> 1) & 3, asb: (ctrl >> 3) & 1, mw: !!((ctrl >> 4) & 1), rs: (ctrl >> 5) & 3,
+    br: !!((ctrl >> 7) & 1), j: !!((ctrl >> 8) & 1), jr: !!((ctrl >> 9) & 1),
+    opc: ins & 0x7f, rd: (ins >>> 7) & 31, f3: (ins >>> 12) & 7, rs1: (ins >>> 15) & 31, rs2: (ins >>> 20) & 31,
+  };
+  s.usesRs1 = [0x33, 0x13, 0x03, 0x23, 0x63, 0x67].includes(s.opc);
+  s.usesRs2 = [0x33, 0x23, 0x63].includes(s.opc);
+  s.aluUsed = (s.rw && s.rs === 0) || s.mw || s.rs === 1 || s.jr;
+  s.load = s.rw && s.rs === 1;
+  return s;
+}
+
+// ------------------------------------------------------------------ words
+const addr = (v) => "0x" + (v >>> 0).toString(16).padStart(4, "0");
+const num = (v) => String(v | 0);
+const charOf = (v) => (v >= 32 && v < 127) ? `'${String.fromCharCode(v)}'` : v === 10 ? "a new line" : null;
+const R = (r) => `<code>${ABI[r]}</code>`;
+const B = (t) => `<b>${esc(t)}</b>`;
+
+function where(p, a) {
+  let best = null;
+  for (const [name, at] of p.labelList) { if (at <= a) best = [name, at]; else break; }
+  if (!best || a - best[1] > 4096) return addr(a);
+  return a === best[1] ? best[0] : `${best[0]} + ${a - best[1]}`;
+}
+const target = (p, a) => p.labelAt[a] || addr(a);
+
+function narrate(p, s) {
+  const isImm = s.opc === 0x13;
+  const a = `${R(s.rs1)} (${B(num(s.rd1))})`;
+  const b = isImm ? B(num(s.imm)) : `${R(s.rs2)} (${B(num(s.rd2))})`;
+  const into = s.rd === 0 ? "." : ` and saves it in ${R(s.rd)}.`;
+  if (s.halt) return `Done. <code>ecall</code> stops the CPU.`;
+  switch (s.opc) {
+    case 0x33: case 0x13: {
+      const op = ALU[s.op];
+      if (s.ins === 0x13) return "Does nothing for one cycle.";
+      if (op === "add" && isImm && s.rs1 === 0) return `Puts the number ${B(num(s.res))} into ${R(s.rd)}.`;
+      if (op === "add" && isImm && s.imm === 0) return `Copies ${a} into ${R(s.rd)}.`;
+      if (op === "add") return `Adds ${a} and ${b}, gets ${B(num(s.res))}${into}`;
+      if (op === "sub") return `Subtracts ${b} from ${a}, gets ${B(num(s.res))}${into}`;
+      if (op === "and" || op === "or" || op === "xor") return `Combines the bits of ${a} and ${b} with ${op.toUpperCase()}, gets ${B(num(s.res))}${into}`;
+      if (op === "sll") return `Shifts ${a} left by ${s.imm & 31 || s.rd2 & 31}, gets ${B(num(s.res))}${into}`;
+      if (op === "srl" || op === "sra") return `Shifts ${a} right, gets ${B(num(s.res))}${into}`;
+      if (op === "sltu" && isImm && s.imm === 1) return `Is ${a} zero? ${s.res ? "Yes" : "No"}.`;
+      return `Is ${a} less than ${b}? ${s.res ? "Yes" : "No"}.`;
+    }
+    case 0x37: return `Loads the upper part of a big number into ${R(s.rd)}.`;
+    case 0x17: return `Starts working out the address of ${B(where(p, (s.res + cycle(p, Math.min(s.k + 1, p.n - 1)).imm) >>> 0))}.`;
+    case 0x03: {
+      const ch = (s.f3 === 0 || s.f3 === 4) ? charOf(s.mrd) : null;
+      return `Reads ${B(ch || num(s.mrd))} from memory (${esc(where(p, s.res))}) into ${R(s.rd)}.`;
+    }
+    case 0x23: {
+      if (s.res === CONSOLE) return `Prints ${B(charOf(s.rd2 & 0xff) || num(s.rd2 & 0xff))}.`;
+      return `Writes ${B(num(s.rd2))} to memory (${esc(where(p, s.res))}).`;
+    }
+    case 0x63: {
+      const conds = { 0: "equal to", 1: "different from", 4: "less than", 5: "at least", 6: "less than", 7: "at least" };
+      const rhs = s.rs2 === 0 ? B("0") : `${R(s.rs2)} (${B(num(s.rd2))})`;
+      return `Is ${a} ${conds[s.f3] || "?"} ${rhs}? ` + (s.take ? `Yes, so it jumps to ${B(target(p, s.pcn))}.` : "No, so it moves on.");
+    }
+    case 0x6f:
+      return s.rd === 0 ? `Jumps to ${B(target(p, s.pcn))}.` : `Calls ${B(target(p, s.pcn))}, remembering where to come back to.`;
+    case 0x67:
+      return (s.rd === 0 && s.rs1 === 1) ? `Returns to where the function was called from.` : `Jumps to ${B(target(p, s.pcn))}.`;
+    case 0x0f: return "Does nothing on this CPU (a memory fence).";
+  }
+  return "Unknown instruction.";
+}
+
+// ------------------------------------------------------------------ circuit
+const SVGNS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs, parent) => {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+
+const BLOCKS = {
+  pc:   { x: 24,  y: 196, w: 56,  h: 68,  t: "PC", tip: ["Program counter", "The address of the instruction running now. It moves to the next one every clock tick."] },
+  add4: { x: 110, y: 28,  w: 60,  h: 36,  t: "+4", tip: ["Adder", "PC + 4 is the next instruction (each one is 4 bytes)."] },
+  imem: { x: 110, y: 170, w: 104, h: 120, t: "Instruction", t2: "memory", tip: ["Instruction memory", "Holds the program as 32-bit machine code."] },
+  ctrl: { x: 270, y: 70,  w: 124, h: 44,  t: "Control", tip: ["Control unit", "Reads the instruction and sets every switch in the circuit."] },
+  regs: { x: 270, y: 150, w: 124, h: 140, t: "Registers", tip: ["Registers", "32 small, fast storage slots inside the CPU."] },
+  imm:  { x: 270, y: 320, w: 124, h: 40,  t: "Immediate", tip: ["Immediate", "A constant built into the instruction, like the 5 in addi a0, a0, 5."] },
+  cmp:  { x: 420, y: 28,  w: 84,  h: 36,  t: "Compare", tip: ["Comparator", "Decides whether a branch (an if) jumps."] },
+  addT: { x: 540, y: 28,  w: 90,  h: 36,  t: "PC + offset", tip: ["Target adder", "Finds where a branch or jump goes."] },
+  dmem: { x: 690, y: 170, w: 110, h: 130, t: "Data", t2: "memory", tip: ["Data memory", "Where programs keep their data. Writing to one special address prints a character."] },
+};
+const MUXES = {
+  muxA: { x: 452, y: 150, w: 16, h: 56,  tip: ["Switch", "Picks the ALU's first input."] },
+  muxB: { x: 452, y: 226, w: 16, h: 56,  tip: ["Switch", "Picks the ALU's second input."] },
+  muxW: { x: 840, y: 180, w: 16, h: 100, tip: ["Switch", "Picks what gets saved into a register."] },
+  muxP: { x: 670, y: 20,  w: 16, h: 80,  tip: ["Switch", "Picks the next instruction: the following one, or a jump target."] },
+};
+const ALU_POLY = "488,140 568,170 568,262 488,292 488,232 502,216 488,200";
+
+const WIRES = [
+  [[[80,230],[110,230]], () => true],
+  [[[94,230],[94,46],[110,46]], () => true],
+  [[[214,230],[238,230]], () => true],
+  [[[238,92],[238,340]], () => true],
+  [[[238,92],[270,92]], () => true],
+  [[[238,182],[270,182]], (s) => s.usesRs1],
+  [[[238,210],[270,210]], (s) => s.usesRs2],
+  [[[238,262],[270,262]], (s) => s.wbe],
+  [[[238,340],[270,340]], (s) => s.opc !== 0x33 && !s.halt],
+  [[[94,128],[440,128]], (s) => (s.aluUsed && s.asa === 1) || s.br || s.j],
+  [[[440,128],[440,166],[452,166]], (s) => s.aluUsed && s.asa === 1],
+  [[[440,128],[534,128],[534,40],[540,40]], (s) => s.br || s.j],
+  [[[394,182],[410,182]], (s) => (s.aluUsed && s.asa === 0) || s.br],
+  [[[410,182],[452,182]], (s) => s.aluUsed && s.asa === 0],
+  [[[410,182],[410,40],[420,40]], (s) => s.br],
+  [[[394,240],[414,240]], (s) => (s.aluUsed && s.asb === 0) || s.br || s.mw],
+  [[[414,240],[452,240]], (s) => s.aluUsed && s.asb === 0],
+  [[[402,240],[402,56],[420,56]], (s) => s.br],
+  [[[414,240],[414,380],[676,380],[676,262],[690,262]], (s) => s.mw],
+  [[[394,340],[426,340],[426,266]], (s) => (s.aluUsed && s.asb === 1) || s.br || s.j],
+  [[[426,266],[452,266]], (s) => s.aluUsed && s.asb === 1],
+  [[[426,266],[426,72],[560,72],[560,64]], (s) => s.br || s.j],
+  [[[468,178],[488,178]], (s) => s.aluUsed],
+  [[[468,254],[488,254]], (s) => s.aluUsed],
+  [[[568,216],[620,216]], (s) => s.mw || s.load || (s.wbe && s.rs === 0) || s.jr],
+  [[[620,216],[690,216]], (s) => s.mw || s.load],
+  [[[600,216],[600,84],[656,84],[656,72],[670,72]], (s) => s.jr],
+  [[[620,216],[620,320],[820,320],[820,196],[840,196]], (s) => s.wbe && s.rs === 0],
+  [[[800,230],[840,230]], (s) => s.load && s.wbe],
+  [[[170,46],[186,46],[186,18],[650,18]], (s) => (s.wbe && s.rs === 2) || !(s.j || s.take || s.jr || s.halt)],
+  [[[650,18],[650,32],[670,32]], (s) => !(s.j || s.take || s.jr || s.halt)],
+  [[[650,18],[830,18],[830,262],[840,262]], (s) => s.wbe && s.rs === 2],
+  [[[630,46],[670,46]], (s) => s.j || s.take],
+  [[[856,230],[880,230],[880,420],[332,420],[332,290]], (s) => s.wbe],
+  [[[686,60],[700,60],[700,8],[12,8],[12,230],[24,230]], (s) => !s.halt],
+];
+
+const dp = { blocks: {}, wires: [], text: {} };
+
+function buildCircuit() {
+  const svg = $("dp");
+  const gw = el("g", {}, svg);
+  for (const [pts, on] of WIRES) dp.wires.push({ on, path: el("path", { d: "M" + pts.map((p) => p.join(",")).join(" L"), class: "w" }, gw) });
+  const gb = el("g", {}, svg);
+  const add = (id, b, shape) => {
+    const g = el("g", { class: "blk", tabindex: "0", role: "img", "aria-label": b.tip[0] + ". " + b.tip[1] }, gb);
+    if (shape === "alu") el("polygon", { points: ALU_POLY }, g);
+    else el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: shape === "mux" ? 8 : 6 }, g);
+    dp.blocks[id] = { g, tip: b.tip };
+    return g;
+  };
+  for (const [id, b] of Object.entries(BLOCKS)) {
+    const g = add(id, b), cx = b.x + b.w / 2;
+    const small = b.h <= 44;
+    el("text", { x: cx, y: small ? b.y + b.h / 2 + 5 : b.y + 20, "text-anchor": "middle", class: "bt" }, g).textContent = b.t;
+    let y = b.y + 20;
+    if (b.t2) { y += 16; el("text", { x: cx, y, "text-anchor": "middle", class: "bt" }, g).textContent = b.t2; }
+    if (id === "pc" || id === "regs" || id === "dmem") {
+      dp.text[id] = [];
+      for (let i = 0; i < (id === "regs" ? 3 : id === "pc" ? 1 : 2); i++) {
+        y += i === 0 ? 24 : 18;
+        dp.text[id].push(el("text", { x: cx, y, "text-anchor": "middle", class: "bv" }, g));
+      }
+    }
+  }
+  for (const [id, b] of Object.entries(MUXES)) add(id, b, "mux");
+  const ga = add("alu", { tip: ["ALU", "Does the math: add, subtract, AND, OR, shifts, and comparisons."] }, "alu");
+  dp.text.aluOp = el("text", { x: 530, y: 212, "text-anchor": "middle", class: "big" }, ga);
+  dp.text.aluOp.setAttribute("y", "222");
+  dp.text.aluRes = el("text", { x: 528, y: 312, "text-anchor": "middle", class: "bv" }, svg);
+
+  const tip = $("tip");
+  for (const b of Object.values(dp.blocks)) {
+    const show = (x, y) => {
+      tip.innerHTML = `<b>${esc(b.tip[0])}</b>${esc(b.tip[1])}`;
+      tip.hidden = false;
+      const r = tip.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x + 14)) + "px";
+      tip.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y + 14)) + "px";
+    };
+    b.g.addEventListener("pointermove", (e) => show(e.clientX, e.clientY));
+    b.g.addEventListener("pointerleave", () => { tip.hidden = true; });
+    b.g.addEventListener("focus", () => { const r = b.g.getBoundingClientRect(); show(r.left, r.bottom); });
+    b.g.addEventListener("blur", () => { tip.hidden = true; });
+  }
+}
+
+function drawCircuit(s) {
+  for (const w of dp.wires) w.path.classList.toggle("on", !!w.on(s));
+  const active = {
+    pc: true, add4: true, imem: true, ctrl: true,
+    regs: s.usesRs1 || s.usesRs2 || s.wbe, imm: s.opc !== 0x33 && !s.halt,
+    cmp: s.br, addT: s.br || s.j, dmem: s.mw || s.load,
+    muxA: s.aluUsed, muxB: s.aluUsed, alu: s.aluUsed, muxW: s.wbe, muxP: !s.halt,
+  };
+  for (const [id, b] of Object.entries(dp.blocks)) {
+    b.g.classList.toggle("on", !!active[id]);
+    b.g.classList.toggle("idle", !active[id]);
+  }
+  const T = dp.text;
+  T.pc[0].textContent = addr(s.pc);
+  const rl = [];
+  if (s.usesRs1 && s.rs1) rl.push(`${ABI[s.rs1]} = ${num(s.rd1)}`);
+  if (s.usesRs2 && s.rs2) rl.push(`${ABI[s.rs2]} = ${num(s.rd2)}`);
+  if (s.wbe) rl.push(`${ABI[s.rd]} ← ${s.rs === 2 ? addr(s.wbd) : num(s.wbd)}`);
+  for (let i = 0; i < 3; i++) T.regs[i].textContent = rl[i] || "";
+  if (s.mw) { T.dmem[0].textContent = s.res === CONSOLE ? "print" : "write"; T.dmem[1].textContent = s.res === CONSOLE ? (charOf(s.rd2 & 0xff) || "") : num(s.rd2); }
+  else if (s.load) { T.dmem[0].textContent = "read"; T.dmem[1].textContent = num(s.mrd); }
+  else { T.dmem[0].textContent = ""; T.dmem[1].textContent = ""; }
+  T.aluOp.textContent = s.aluUsed ? (ALU[s.op] || "add").toUpperCase() : "ALU";
+  T.aluRes.textContent = s.aluUsed ? "= " + ((s.mw || s.load || s.jr || s.asa === 1) ? addr(s.res) : num(s.res)) : "";
+}
+
+// ------------------------------------------------------------------ code + output
+function renderCode(p, file) {
+  const lines = p.files[file].replace(/\n$/, "").split("\n");
+  $("code").innerHTML = lines.map((l, i) => {
+    const ci = l.indexOf("#");
+    const body = ci >= 0 ? esc(l.slice(0, ci)) + `<span class="c">${esc(l.slice(ci))}</span>` : esc(l);
+    return `<div class="ln" data-l="${i + 1}"><span class="n">${i + 1}</span><span>${body || " "}</span></div>`;
+  }).join("");
+  $("file").textContent = file;
+  shownFile = file;
+}
+let shownFile = null;
+function syncCode(p, s) {
+  const loc = p.lines[s.pc];
+  if (loc && loc[0] !== shownFile) renderCode(p, loc[0]);
+  const box = $("code");
+  const prev = box.querySelector(".cur");
+  if (prev) prev.classList.remove("cur");
+  if (!loc) return;
+  const row = box.querySelector(`.ln[data-l="${loc[1]}"]`);
+  if (!row) return;
+  row.classList.add("cur");
+  const top = row.offsetTop - box.offsetTop, h = box.clientHeight;
+  if (top < box.scrollTop + 24 || top > box.scrollTop + h - 40) box.scrollTop = Math.max(0, top - h / 3);
+}
+function renderOutput(p, s) {
+  let out = "";
+  for (const [c, a, v] of p.stores) { if (c >= s.k) break; if (a === CONSOLE) out += String.fromCharCode(v & 0xff); }
+  const box = $("out");
+  box.innerHTML = out ? esc(out) : '<span class="empty">Nothing printed yet.</span>';
+  box.scrollTop = box.scrollHeight;
+}
+
+// ------------------------------------------------------------------ playback
+let P = null, k = 0;
+function render() {
+  if (!P) return;
+  const s = cycle(P, k);
+  $("asm").textContent = s.asm;
+  $("say").innerHTML = narrate(P, s);
+  drawCircuit(s);
+  syncCode(P, s);
+  renderOutput(P, s);
+  $("scrub").value = k;
+  $("count").textContent = `${k} / ${P.n - 1}`;
+}
+function go(n) { if (!P) return; k = Math.max(0, Math.min(P.n - 1, n)); render(); if (k >= P.n - 1) pause(); }
+
+const SPEEDS = [3, 10, 50, 500];
+let speedI = 1, playing = false, last = 0, acc = 0;
+function frame(t) {
+  if (!playing) return;
+  acc += Math.min(0.25, (t - last) / 1000) * SPEEDS[speedI];
+  last = t;
+  if (acc >= 1) { const n = Math.floor(acc); acc -= n; go(k + n); }
+  if (playing) requestAnimationFrame(frame);
+}
+function play() {
+  if (!P) return;
+  if (k >= P.n - 1) k = 0;
+  playing = true; last = performance.now(); acc = 1;
+  $("playIcon").innerHTML = '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>';
+  $("bPlay").setAttribute("aria-label", "Pause");
+  requestAnimationFrame(frame);
+}
+function pause() {
+  playing = false;
+  $("playIcon").innerHTML = '<path d="M8 5v14l11-7z"/>';
+  $("bPlay").setAttribute("aria-label", "Play");
+}
+
+async function select(id) {
+  const pr = programs.find((x) => x.id === id) || programs[0];
+  if (!pr) return;
+  pause();
+  for (const b of $("programs").children) b.setAttribute("aria-selected", String(b.dataset.id === pr.id));
+  if (!pr.data) {
+    $("say").textContent = "Loading…";
+    try { pr.data = await (await fetch(pr.file)).json(); }
+    catch (e) { $("say").textContent = "Couldn't load this program. Reload the page to try again."; return; }
+  }
+  P = prep(pr.data);
+  renderCode(P, P.main);
+  $("scrub").max = P.n - 1;
+  k = 0;
+  render();
+  $("say").innerHTML = `${esc(P.blurb)} <span style="color:var(--muted)">Press play to run it.</span>`;
+}
+
+function init() {
+  buildCircuit();
+  const nav = $("programs");
+  for (const pr of programs) {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "tab"); b.dataset.id = pr.id; b.textContent = pr.title;
+    b.addEventListener("click", () => { location.hash = pr.id; });
+    nav.appendChild(b);
+  }
+  $("bPlay").addEventListener("click", () => playing ? pause() : play());
+  $("bStep").addEventListener("click", () => { pause(); go(k + 1); });
+  $("bBack").addEventListener("click", () => { pause(); go(k - 1); });
+  $("scrub").addEventListener("input", (e) => { pause(); go(+e.target.value); });
+  $("bSpeed").addEventListener("click", () => { speedI = (speedI + 1) % SPEEDS.length; $("bSpeed").textContent = SPEEDS[speedI] + "/s"; });
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest("input, select, textarea") && e.key !== " ") return;
+    if (e.key === "ArrowRight") { e.preventDefault(); pause(); go(k + 1); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); pause(); go(k - 1); }
+    else if (e.key === " " && !e.target.closest("button")) { e.preventDefault(); playing ? pause() : play(); }
+  });
+  window.addEventListener("hashchange", () => select(location.hash.slice(1)));
+  select(location.hash.slice(1));
+}
+init();
+})();
+</script>

@@ -6,44 +6,58 @@
 // (the sign bit) of those 12 bits into the upper 20 bits. This is sign
 // extension: 12-bit -5 is 0xFFB, and as 32 bits it becomes 0xFFFFFFFB.
 //
-// RISC-V has 5 immediate formats (I, S, B, U, J); each stores the bits in
-// different places in the instruction. Only I-type is built so far. The
-// format is picked from the opcode (instr[6:0]) so the other formats can be
-// added as new case items.
+// RISC-V has 5 immediate formats. Each keeps the bits in different places so
+// that rs1, rs2, and rd are ALWAYS in the same spot in every instruction (that
+// keeps the register file wiring simple). The price is that the immediate
+// bits get scattered, and this module puts them back in order.
+//
+//   31        25 24  20 19  15 14 12 11        7 6      0
+//   [   imm[11:0]      ][ rs1 ][ f3 ][   rd     ][ opcode ]   I  addi, lw, jalr
+//   [ imm[11:5] ][ rs2 ][ rs1 ][ f3 ][ imm[4:0] ][ opcode ]   S  sw
+//   [imm[12|10:5]][rs2 ][ rs1 ][ f3 ][imm[4:1|11]][opcode ]   B  beq
+//   [            imm[31:12]          ][   rd     ][ opcode ]   U  lui, auipc
+//   [    imm[20|10:1|11|19:12]       ][   rd     ][ opcode ]   J  jal
+//
+// B and J immediates are always even (instructions are 2-byte aligned at
+// minimum), so bit 0 is not stored and is filled with 0.
+//
+// The sign bit is always instr[31], in every format.
 //
 // Ports:
 //   instr  the 32-bit instruction
-//   imm    the sign-extended 32-bit immediate (0 for formats not built yet)
+//   imm    the sign-extended 32-bit immediate (0 for R-type and others)
 
-module imm_gen (
-  // Bits instr[19:7] (registers and funct3) aren't used by I-type immediates.
-  // They will be once S, B, U, and J types are added, so silence the warning.
-  /* verilator lint_off UNUSEDSIGNAL */
+module imm_gen
+  import cpu_pkg::*;
+(
   input  logic [31:0] instr,
-  /* verilator lint_on UNUSEDSIGNAL */
   output logic [31:0] imm
 );
 
-  // Opcodes that use the I-type format.
-  localparam logic [6:0] OP_IMM = 7'b0010011;  // addi, slti, xori, ...
-  localparam logic [6:0] LOAD   = 7'b0000011;  // lw, lh, lb, ...
-  localparam logic [6:0] JALR   = 7'b1100111;  // jalr
-
-  // Instruction layout for I-type:
-  //   31        20 19   15 14  12 11    7 6      0
-  //   [ imm[11:0] ][  rs1  ][funct3][  rd  ][ opcode ]
   always_comb begin
     case (instr[6:0])
-      // I-type: imm[11:0] = instr[31:20]. {20{instr[31]}} repeats the sign bit 20 times.
-      OP_IMM, LOAD, JALR: imm = {{20{instr[31]}}, instr[31:20]};
+      // I-type. {20{instr[31]}} repeats the sign bit 20 times.
+      OP_IMM, OP_LOAD, OP_JALR:
+        imm = {{20{instr[31]}}, instr[31:20]};
 
-      // To add later:
-      //   S-type (stores):   imm = {{20{instr[31]}}, instr[31:25], instr[11:7]};
-      //   B-type (branches): imm = {{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};
-      //   U-type (lui):      imm = {instr[31:12], 12'b0};
-      //   J-type (jal):      imm = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
+      // S-type: the immediate is split around rs2 so rd's bit positions hold imm[4:0].
+      OP_STORE:
+        imm = {{20{instr[31]}}, instr[31:25], instr[11:7]};
 
-      default: imm = 32'b0;
+      // B-type: like S, but shuffled, and counts in 2-byte steps (bit 0 = 0).
+      OP_BRANCH:
+        imm = {{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};
+
+      // U-type: the top 20 bits, low 12 bits are zero.
+      OP_LUI, OP_AUIPC:
+        imm = {instr[31:12], 12'b0};
+
+      // J-type: 21-bit signed offset, bit 0 = 0.
+      OP_JAL:
+        imm = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
+
+      default:
+        imm = 32'b0;
     endcase
   end
 

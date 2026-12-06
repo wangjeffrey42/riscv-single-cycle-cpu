@@ -1,5 +1,7 @@
 # MVP Demo
 
+> Milestone 1 (October 2026). The finished project's demo is in [FINAL_DEMO.md](FINAL_DEMO.md).
+
 **Video:** [MVP demo recording](PASTE-VIDEO-LINK-HERE)
 **Presented:** October 22, 2026
 **Release:** [v0.1.0](PASTE-RELEASE-LINK-HERE)

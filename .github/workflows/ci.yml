@@ -1,4 +1,5 @@
-# Runs lint and every testbench on each push and pull request.
+# Runs lint, every unit test, and every program test on each push and pull
+# request, then builds the web visualizer and attaches it to the run.
 name: CI
 
 on:
@@ -16,10 +17,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y verilator
           verilator --version
+          python3 --version
 
-      - name: Lint
-        run: make lint
-
+      # make test = lint + unit tests + programs vs. the reference model.
       # shell: bash turns on pipefail, so the step still fails if make fails.
       - name: Test
         shell: bash
@@ -29,3 +29,12 @@ jobs:
       - name: Show test failure
         if: failure()
         run: echo "::error title=make test failed::$(tail -40 test.log | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
+
+      - name: Build the visualizer
+        run: make viz OPEN=
+
+      - name: Upload the visualizer
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpu-visualizer
+          path: build/viz/index.html

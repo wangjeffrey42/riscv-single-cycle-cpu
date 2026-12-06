@@ -17,6 +17,8 @@
 //   we    write enable: 1 = write wd into register rd on the next rising edge
 //   rd    address (0..31) of the register to write
 //   wd    the value to write
+//   dbg_sel  a third, read-only port for the debugger and visualizer: which register
+//   dbg_val  its value (does not affect the CPU)
 //
 // Reading and writing the same register in the same cycle:
 //   Reads are combinational, so rd1/rd2 show what is stored *right now*. The
@@ -33,7 +35,9 @@ module regfile (
   output logic [31:0] rd2,
   input  logic        we,
   input  logic [4:0]  rd,
-  input  logic [31:0] wd
+  input  logic [31:0] wd,
+  input  logic [4:0]  dbg_sel,
+  output logic [31:0] dbg_val
 );
 
   // An array of 32 registers, each 32 bits wide. regs[0] is never written.
@@ -47,5 +51,8 @@ module regfile (
   // Read ports (combinational): x0 is hard-wired to 0.
   assign rd1 = (rs1 == 5'd0) ? 32'b0 : regs[rs1];
   assign rd2 = (rs2 == 5'd0) ? 32'b0 : regs[rs2];
+
+  // Debug read port, same rule.
+  assign dbg_val = (dbg_sel == 5'd0) ? 32'b0 : regs[dbg_sel];
 
 endmodule
