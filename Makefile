@@ -8,7 +8,6 @@
 #   make test                  every unit test + every program + random tests vs. the reference model
 #   make wave MODULE=alu       open a module's unit-test waveform
 #   make wave PROG=fib         open the whole CPU's waveform while it runs a program
-#   make run                   interactive ALU calculator
 #   make lint                  check all RTL with verilator --lint-only -Wall
 #   make clean                 delete build/
 #
@@ -45,7 +44,7 @@ OPEN   := $(shell command -v open || command -v xdg-open)
 
 CPU_SIM := $(BUILD)/cpu/sim
 
-.PHONY: test unit-test program-test demo sim debug viz site run wave lint clean
+.PHONY: test unit-test program-test demo sim debug viz site wave lint clean
 # Keep generated files that make would otherwise delete as intermediates.
 .PRECIOUS: $(BUILD)/programs/%.hex $(BUILD)/tests/%.hex $(BUILD)/viz/%.json
 
@@ -133,16 +132,6 @@ viz: $(BUILD)/viz/index.html
 	@$(if $(OPEN),$(OPEN) $< ,echo "Open $< in a browser.")
 
 # ---------------------------------------------------------------- tools
-
-$(BUILD)/alu_repl/sim: $(PKGS) rtl/alu.sv tb/alu_repl.cpp $(TB_HEADERS)
-	@mkdir -p $(@D)
-	@echo "  BUILD  alu_repl"
-	@$(VERILATOR) $(VFLAGS) --top-module alu -Mdir $(@D) -o sim \
-		$(PKGS) rtl/alu.sv $(CURDIR)/tb/alu_repl.cpp > $(@D)/build.log 2>&1 \
-		|| (cat $(@D)/build.log; exit 1)
-
-run: $(BUILD)/alu_repl/sim
-	@./$(BUILD)/alu_repl/sim
 
 wave:
 	@if [ -z "$(VIEWER)" ]; then echo "No waveform viewer found. Install surfer or gtkwave."; exit 1; fi

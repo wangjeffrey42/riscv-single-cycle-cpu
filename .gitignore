@@ -1,20 +1,7 @@
-# Verilator build output
-obj_dir/
+# Build output (simulators, assembled programs, waveforms, visualizer)
 build/
 
-# Waveforms
-*.vcd
-*.fst
-*.ghw
-
-# Compiled objects and binaries
-*.o
-*.a
-*.so
-*.elf
-*.out
-
-# Python (PyRTL / scripts)
+# Python
 __pycache__/
 *.pyc
 .venv/

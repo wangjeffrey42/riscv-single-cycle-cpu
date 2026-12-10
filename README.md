@@ -30,7 +30,6 @@ make test         # lint + unit tests + every program checked against the refere
 | `make debug PROG=fib` | An interactive debugger on the real hardware: `s` step, `d` show every datapath signal, `r` registers, `m` memory, `b` breakpoint, `c` continue |
 | `make wave PROG=fib` | Opens the whole CPU's waveform in Surfer or GTKWave |
 | `make test` | Everything below under [Verification](#verification), in about 20 seconds |
-| `make run` | The interactive ALU calculator from milestone 1 |
 
 ## The demo programs
 
@@ -135,7 +134,7 @@ programs/   demo programs in RISC-V assembly, and lib/print.inc
 tests/      self-checking instruction tests
 tools/      assembler, reference simulator, random program generator, test runner, visualizer builder
 viz/        the visualizer page (tools/mkviz.py fills in the recorded data)
-docs/       demo notes, presentation script, images
+docs/       images for this README
 ```
 
 ## Tech stack
@@ -150,17 +149,12 @@ docs/       demo notes, presentation script, images
 | **HTML/SVG/JS** | The visualizer | One self-contained page, no libraries, works offline |
 | **Surfer / GTKWave** | Waveform viewing | Free waveform viewers for debugging signal timing |
 
-## Roadmap
+## Possible next steps
 
-1. ~~Setup and design~~ (milestone 1)
-2. ~~Core modules: ALU, register file, immediate generator, program counter~~ (milestone 1)
-3. ~~Control: main control unit and ALU control~~
-4. ~~Full datapath: memories and `cpu_top`; first programs running end to end~~
-5. ~~Full ISA: loads, stores, branches, and jumps; all 37 RV32I instructions~~
-6. ~~Verification: instruction tests and lockstep comparison against a reference model~~
-7. ~~Real programs~~, assembled with the project's own assembler
-
-**Possible next steps:** a 5-stage pipeline with forwarding and hazard detection (the visualizer would show instructions overlapping); the M extension (hardware multiply and divide); running the official `riscv-tests` suite and C programs compiled with the RISC-V GNU toolchain; synthesizing for an FPGA.
+- A 5-stage pipeline with forwarding and hazard detection (the visualizer would show instructions overlapping)
+- The M extension: hardware multiply and divide
+- Running the official `riscv-tests` suite and C programs compiled with the RISC-V GNU toolchain
+- Synthesizing for an FPGA
 
 ## License
 

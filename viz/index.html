@@ -32,7 +32,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--sans); }
 .wrap {
-  max-width: 1320px; margin: 0 auto;
+  max-width: 1600px; margin: 0 auto;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
@@ -48,13 +48,17 @@ nav button { padding: 10px 0; color: var(--muted); border-bottom: 2px solid tran
 nav button:hover { color: var(--fg); }
 nav button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 500; }
 
-main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 48px; padding-block: 32px 48px; }
+main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(300px, 1fr); gap: 40px; padding-block: 32px 48px; }
 .left, .right { min-width: 0; }
 
 .asm { font: 500 15px var(--mono); color: var(--muted); }
 .say { font-size: 20px; line-height: 1.45; margin: 6px 0 0; min-height: 2.9em; max-width: 60ch; }
 .say b { font-weight: 600; }
 .say code { font: 500 .92em var(--mono); color: var(--accent); }
+.why { font-size: 15px; line-height: 1.5; margin: 8px 0 0; min-height: 3em; max-width: 70ch; color: var(--muted); }
+.why > span { display: block; }
+.why b { font-weight: 600; color: var(--fg); }
+.why code { font: 500 .92em var(--mono); color: var(--fg); }
 
 .controls { display: flex; align-items: center; gap: 6px; margin: 24px 0 8px; }
 .controls button { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
@@ -67,7 +71,7 @@ main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr)
 .controls #bSpeed { width: auto; height: 30px; padding: 0 10px; border-radius: 15px; font: 12px var(--mono); }
 
 .dp { overflow-x: auto; margin-top: 16px; }
-#dp { display: block; width: 100%; min-width: 640px; height: auto; }
+#dp { display: block; width: 100%; min-width: 540px; height: auto; }
 #dp .blk rect, #dp .blk polygon { fill: var(--bg); stroke: var(--faint); stroke-width: 1.5; }
 #dp .blk { transition: opacity .15s; cursor: help; }
 #dp .blk.idle { opacity: .4; }
@@ -81,8 +85,8 @@ main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr)
 
 h2 { font-size: 12px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; }
 h2 span { text-transform: none; letter-spacing: 0; font-family: var(--mono); }
-.code { max-height: 380px; overflow: auto; font: 13px/1.65 var(--mono); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding-block: 6px; }
-.ln { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); white-space: pre; padding-right: 8px; }
+.code { max-height: max(380px, calc(100vh - 330px)); overflow: auto; font: 12.5px/1.6 var(--mono); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding-block: 6px; }
+.ln { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
 .ln .n { color: var(--faint); text-align: right; padding-right: 12px; user-select: none; }
 .ln .c { color: var(--muted); }
 .ln.cur { background: var(--accent-soft); }
@@ -116,6 +120,7 @@ footer a { color: inherit; }
   <div class="left">
     <div class="asm" id="asm">&nbsp;</div>
     <p class="say" id="say" aria-live="polite">Loading…</p>
+    <p class="why" id="why"></p>
 
     <div class="controls">
       <button type="button" id="bBack" title="Step back (←)" aria-label="Step back"><svg viewBox="0 0 24 24"><path d="M15.5 6v12L7 12z"/></svg></button>
@@ -177,6 +182,15 @@ function prep(p) {
   p.labelAt = {};
   for (const [name, addr] of Object.entries(p.labels)) if (!(addr in p.labelAt)) p.labelAt[addr] = name;
   p.labelList = Object.entries(p.labels).sort((x, y) => x[1] - y[1]);
+  // One line of source can become several machine instructions (la, call, a big li).
+  // p.part[addr] = [which one this is, how many there are].
+  p.part = {}; p.src = {};
+  const groups = {};
+  for (const ad of Object.keys(p.lines).map(Number).sort((x, y) => x - y)) {
+    const key = p.lines[ad][0] + ":" + p.lines[ad][1];
+    (groups[key] = groups[key] || []).push(ad);
+  }
+  for (const g of Object.values(groups)) g.forEach((ad, i) => { p.part[ad] = [i + 1, g.length]; });
   p._ready = true;
   return p;
 }
@@ -400,6 +414,137 @@ function drawCircuit(s) {
   T.aluRes.textContent = s.aluUsed ? "= " + ((s.mw || s.load || s.jr || s.asa === 1) ? addr(s.res) : num(s.res)) : "";
 }
 
+// ------------------------------------------------------------------ plain-language meaning of a source line
+// Used by purpose() for the "In plain words" line under the top sentence.
+// Unlike narrate(), this reads only the source text, so it describes the
+// instruction in general ("Add 1 to a0"), not this cycle's values.
+
+function splitOps(text) {  // split on commas, but not inside a 'c' character literal
+  const out = []; let cur = "", q = false;
+  for (const ch of text) {
+    if (ch === "'") q = !q;
+    if (ch === "," && !q) { out.push(cur.trim()); cur = ""; } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function explainLine(line) {
+  const t = line.replace(/#.*/, "").trim().replace(/^[A-Za-z_.$][\w.$]*:\s*/, "");
+  if (!t || t[0] === ".") return null;
+  const m = t.match(/^([a-z]+)\b\s*(.*)$/i);
+  if (!m) return null;
+  const op = m[1].toLowerCase(), a = splitOps(m[2]);
+  const C = (x) => `<code>${esc(x)}</code>`;
+  const n = (x) => Number(x);                       // NaN for labels and expressions
+  const val = (x) => {
+    if (/^'\\n'$/.test(x)) return "a new line character";
+    if (x === "' '") return "a space character";
+    if (/^'.'$/.test(x)) return `the character ${C(x)}`;
+    return C(x);
+  };
+  const mem = (x) => {                               // "8(sp)" -> "the address in sp + 8"
+    const mm = x.match(/^(.*)\((\w+)\)$/);
+    if (!mm) return C(x);
+    const off = mm[1].trim(), k = n(off);
+    if (off === "" || k === 0) return `the address in ${C(mm[2])}`;
+    if (k < 0) return `the address in ${C(mm[2])} − ${-k}`;
+    return `the address in ${C(mm[2])} + ${esc(off)}`;
+  };
+  const put = (rd, what) => `Put ${what} in ${C(rd)}.`;
+  const zero = (r) => r === "zero" || r === "x0";
+  const [d, s1, s2] = a;
+
+  const words = { and: "AND", or: "OR", xor: "XOR" };
+  const cmp = { beq: "=", bne: "≠", blt: "<", bge: "≥", bltu: "<", bgeu: "≥", bgt: ">", ble: "≤", bgtu: ">", bleu: "≤" };
+  const cmpz = { beqz: "is 0", bnez: "is not 0", bltz: "< 0", bgez: "≥ 0", bgtz: "> 0", blez: "≤ 0" };
+  const loads = { lb: "a signed byte", lbu: "one byte", lh: "a signed 2-byte number", lhu: "a 2-byte number", lw: "a 4-byte word" };
+  const stores = { sb: "the lowest byte of", sh: "the lowest 2 bytes of", sw: "all 4 bytes of" };
+
+  switch (op) {
+    case "add":
+      return d === s1 ? `Add ${C(s2)} to ${C(d)}.` : put(d, `${C(s1)} + ${C(s2)}`);
+    case "sub":
+      return d === s1 ? `Subtract ${C(s2)} from ${C(d)}.` : put(d, `${C(s1)} − ${C(s2)}`);
+    case "addi": {
+      const k = n(s2);
+      if (k === 0) return `Copy ${C(s1)} into ${C(d)}.`;
+      if (d === s1 && k < 0) return `Subtract ${-k} from ${C(d)}.`;
+      if (/^'.'$/.test(s2)) return `Add the code of ${val(s2)} to ${C(d)}${d === s1 ? "" : `, put it in ${C(d)}`}.`;
+      if (d === s1) return `Add ${esc(s2)} to ${C(d)}.`;
+      return put(d, k < 0 ? `${C(s1)} − ${-k}` : `${C(s1)} + ${esc(s2)}`);
+    }
+    case "and": case "or": case "xor": case "andi": case "ori": case "xori": {
+      const w = words[op.replace(/i$/, "")];
+      return `Put ${C(s1)} ${w} ${C(s2)} in ${C(d)} (done bit by bit).`;
+    }
+    case "sll": case "slli": case "srl": case "srli": case "sra": case "srai": {
+      const left = op[1] === "l" && op[2] === "l", k = n(s2);
+      const by = op.endsWith("i") ? `${esc(s2)} bit${k === 1 ? "" : "s"}` : `the amount in ${C(s2)}`;
+      const effect = !(k >= 1 && k <= 31) ? (left ? "multiplies by 2 for each bit" : "divides by 2 for each bit")
+        : k === 1 ? (left ? "doubles it" : "halves it") : (left ? `multiplies by ${2 ** k}` : `divides by ${2 ** k}`);
+      const sign = op.startsWith("sra") ? ", keeping its sign" : "";
+      const how = `Shift ${C(s1)} ${left ? "left" : "right"} by ${by}${sign}`;
+      return d === s1 ? `${how} (${effect}).` : `${how} and put it in ${C(d)} (${effect}).`;
+    }
+    case "slt": case "slti": case "sltu": case "sltiu":
+      return `Set ${C(d)} to 1 if ${C(s1)} < ${C(s2)}${op.includes("u") ? " (unsigned)" : ""}, otherwise 0.`;
+    case "lui": return `Put ${C(s1)} in the upper 20 bits of ${C(d)} (the lower 12 become 0).`;
+    case "auipc": return put(d, `this instruction's address + ${C(s1)} × 4096`);
+    case "lb": case "lbu": case "lh": case "lhu": case "lw":
+      return `Read ${loads[op]} from memory at ${mem(s1)} into ${C(d)}.`;
+    case "sb": case "sh": case "sw":
+      return `Write ${stores[op]} ${C(d)} to memory at ${mem(s1)}.`;
+    case "beq": case "bne": case "blt": case "bge": case "bltu": case "bgeu":
+    case "bgt": case "ble": case "bgtu": case "bleu":
+      return `If ${C(d)} ${cmp[op]} ${C(s1)}${op.endsWith("u") ? " (unsigned)" : ""}, jump to ${C(s2)}.`;
+    case "beqz": case "bnez": case "bltz": case "bgez": case "bgtz": case "blez":
+      return `If ${C(d)} ${cmpz[op]}, jump to ${C(s1)}.`;
+    case "j": return `Jump to ${C(d)}.`;
+    case "jal":
+      if (a.length === 1) return `Call ${C(d)}, saving the way back in ${C("ra")}.`;
+      return zero(d) ? `Jump to ${C(s1)}.` : `Jump to ${C(s1)}, saving the way back in ${C(d)}.`;
+    case "jr": return `Jump to the address in ${C(d)}.`;
+    case "jalr":
+      if (a.length === 1) return `Jump to the address in ${C(d)}, saving the way back in ${C("ra")}.`;
+      return zero(d) ? `Jump to ${mem(s1)}.` : `Jump to ${mem(s1)}, saving the way back in ${C(d)}.`;
+    case "call": return `Call the function ${C(d)}. It comes back here when it's done.`;
+    case "tail": return `Jump to the function ${C(d)}; it returns straight to our caller.`;
+    case "ret": return "Return to the code that called this function.";
+    case "li": return put(d, val(s1));
+    case "la": return put(d, `the address of ${C(s1)}`);
+    case "mv": return `Copy ${C(s1)} into ${C(d)}.`;
+    case "not": return `Flip every bit of ${C(s1)}, put the result in ${C(d)}.`;
+    case "neg": return put(d, `−${C(s1)}`);
+    case "seqz": return `Set ${C(d)} to 1 if ${C(s1)} is 0, otherwise 0.`;
+    case "snez": return `Set ${C(d)} to 1 if ${C(s1)} is not 0, otherwise 0.`;
+    case "sltz": return `Set ${C(d)} to 1 if ${C(s1)} < 0, otherwise 0.`;
+    case "sgtz": return `Set ${C(d)} to 1 if ${C(s1)} > 0, otherwise 0.`;
+    case "nop": return "Do nothing for one cycle.";
+    case "ecall": case "ebreak": return `Stop the CPU: the program is done (${C("a0")} is the exit code).`;
+    case "fence": return "Do nothing (a memory fence; this CPU never reorders memory).";
+  }
+  return null;
+}
+
+// The line under the top sentence: what this instruction is for, in plain words.
+// It uses the source line (so `la a0, message` reads as one idea even though the
+// CPU runs it as two instructions) and the programmer's comment, if there is one.
+function purpose(p, s) {
+  const loc = p.lines[s.pc];
+  if (!loc) return "";
+  if (!p.src[loc[0]]) p.src[loc[0]] = p.files[loc[0]].split("\n");
+  const line = p.src[loc[0]][loc[1] - 1] || "";
+  const ex = explainLine(line);
+  if (!ex) return "";
+  const [i, n] = p.part[s.pc] || [1, 1];
+  const code = esc(line.replace(/#.*/, "").trim().replace(/^[\w.$]+:\s*/, "").replace(/\s+/g, " "));
+  const step = n > 1 ? ` This is step ${i} of ${n}: the CPU needs ${n} instructions to do <code>${code}</code>.` : "";
+  const ci = line.indexOf("#");
+  const note = ci >= 0 ? line.slice(ci + 1).trim() : "";
+  return `<span><b>In plain words:</b> ${ex}${step}</span>` + (note ? `<span><b>Why:</b> ${esc(note)}</span>` : "");
+}
+
 // ------------------------------------------------------------------ code + output
 function renderCode(p, file) {
   const lines = p.files[file].replace(/\n$/, "").split("\n");
@@ -440,6 +585,7 @@ function render() {
   const s = cycle(P, k);
   $("asm").textContent = s.asm;
   $("say").innerHTML = narrate(P, s);
+  $("why").innerHTML = purpose(P, s);
   drawCircuit(s);
   syncCode(P, s);
   renderOutput(P, s);
